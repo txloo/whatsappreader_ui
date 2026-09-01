@@ -5,6 +5,7 @@ import type { ChatSummary } from '../types'
 import { Avatar } from './Avatar'
 import { ChatList } from './ChatList'
 import { ExportDialog } from './ExportDialog'
+import { LLMChat } from './LLMChat'
 import { Thread } from './Thread'
 
 export function ChatView({ connected }: { connected: boolean }) {
@@ -13,6 +14,7 @@ export function ChatView({ connected }: { connected: boolean }) {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<ChatSummary | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [tab, setTab] = useState<'chat' | 'llm'>('chat')
 
   const refresh = useCallback(async () => {
     try {
@@ -110,14 +112,34 @@ export function ChatView({ connected }: { connected: boolean }) {
               Export
             </button>
           </div>
-          <ChatList
-            chats={filtered}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            query={query}
-            onQuery={setQuery}
-            onToggleStar={toggleStar}
-          />
+          <div className="flex items-center gap-1 px-2 py-1.5 border-b border-slate-700">
+            <button
+              onClick={() => setTab('chat')}
+              className={`px-2 py-1 rounded text-xs ${
+                tab === 'chat' ? 'bg-emerald-600/30 text-emerald-200' : 'text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              Chat
+            </button>
+            <button
+              onClick={() => setTab('llm')}
+              className={`px-2 py-1 rounded text-xs ${
+                tab === 'llm' ? 'bg-emerald-600/30 text-emerald-200' : 'text-slate-400 hover:bg-slate-800'
+              }`}
+            >
+              LLM Chat
+            </button>
+          </div>
+          {tab === 'chat' && (
+            <ChatList
+              chats={filtered}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              query={query}
+              onQuery={setQuery}
+              onToggleStar={toggleStar}
+            />
+          )}
           <ExportDialog
             open={exportOpen}
             onClose={() => setExportOpen(false)}
@@ -127,7 +149,9 @@ export function ChatView({ connected }: { connected: boolean }) {
         </aside>
 
         <main className="flex-1 flex flex-col min-w-0 min-h-0">
-          {headerChat ? (
+          {tab === 'llm' ? (
+            <LLMChat />
+          ) : headerChat ? (
             <>
               <div className="flex items-center gap-3 px-4 py-2 bg-slate-900 border-b border-slate-800">
                 <Avatar name={headerChat.name} avatarUrl={headerChat.avatarUrl} size={36} />

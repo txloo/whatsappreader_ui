@@ -2,6 +2,8 @@
 
 A local, view-only WhatsApp reader built with **Baileys** + **Node/Express/Socket.IO** on the backend and **React + Vite + Tailwind** on the frontend.
 
+> **For AI/editing sessions:** do not run verification (typecheck, tests, builds, uploads, smoke tests) — the user verifies everything themselves. See `AGENTS.md`.
+
 Scan a QR code with your phone to link your account, then browse your chats and messages in the browser. A live log panel shows every step of login, history sync, and message processing.
 
 ## Requirements
@@ -30,6 +32,7 @@ Copy `.env.example` to `.env` to override defaults. The server loads `.env` rela
 | `LOG_LEVEL` | `debug` | App log verbosity (`trace`/`debug`/`info`/`warn`/`error`) |
 | `BAILEYS_LOG_LEVEL` | `info` | Baileys internal log verbosity forwarded to the log panel |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | *(unset)* | Path (relative to `server/`) to a Firebase service-account JSON. When set, the Export dialog gains an **Upload to Firebase** project dropdown. Example: `../reportbuilder-180eb-6dcc514dad48.json` |
+| `LLM_API_KEY` | *(unset)* | OpenCode Zen API key used by the **LLM Chat** feature. Calls `https://opencode.ai/zen/v1/chat/completions` (model `big-pickle`). |
 
 ## Scripts
 
@@ -69,6 +72,11 @@ Copy `.env.example` to `.env` to override defaults. The server loads `.env` rela
 | POST | `/api/export` | Export selected chats (`{ jids: string[], includeMedia?: boolean, projectId?: string, fromTs?: number, toTs?: number }`) to `data/exports/<jid>/` as JSON + downloaded media. When `projectId` is set, uploads text/image/video messages to Firebase after the local export and returns `upload: { total, uploaded, skipped }` per chat. `fromTs`/`toTs` (unix seconds) optionally restrict export + upload to a message time window |
 | GET | `/api/exports` | List completed exports |
 | GET | `/api/firebase/projects` | Firebase `projects` collection (`{ configured: boolean, projects: [{ id, name }] }`) — drives the upload dropdown |
+| POST | `/api/llm/chat` | Send a message to the LLM chat (`{ message, chatJid }`). Loads the chat's messages + Firebase projects as context, calls the OpenCode Zen API, writes any categorizations as ids files under `data/sorted/`, returns `{ reply, sorted }` |
+| DELETE | `/api/llm/chat` | Clear the in-memory LLM chat history |
+| GET | `/api/llm/starred-chats` | List starred chats for the LLM chat selector |
+| GET | `/api/llm/sorted` | Read the ids files in `data/sorted/` and resolve message IDs to full messages |
+| POST | `/api/llm/upload` | Read all ids files in `data/sorted/` and upload the referenced messages to Firebase `update_info` (idempotent, dedups on `chatId+messageId`) |
 
 ## Export
 
@@ -98,6 +106,18 @@ When `FIREBASE_SERVICE_ACCOUNT_PATH` is set, the Export dialog shows a **Upload 
 - Media is only uploaded for messages whose local download succeeded (`media.status === "downloaded"`).
 
 The service-account JSON is gitignored (`reportbuilder-180eb-*.json`).
+
+## LLM Chat
+
+The **LLM Chat** tab (next to Chat, in the sidebar) lets you talk to an LLM (OpenCode Zen, model `big-pickle`) to sort a group chat's messages by project:
+
+1. Pick a starred chat from the dropdown — its messages are injected as context.
+2. Chat with the LLM (e.g. *"sort the messages by project"*). Its replies are shown in chat-bubbles.
+3. When the LLM returns categorizations, the server writes **ids files** to `data/sorted/` (format `@project <id>`, `@chat <jid>`, then one message ID per line — the same format `npm run upload-messages` consumes).
+4. The **Sorted** sub-tab shows the categorized messages in the same chat-bubble reading format, grouped per sorted file.
+5. **Upload to Firebase** reads every file in `data/sorted/`, resolves each message ID against the chat's export folder, and uploads to `update_info` (idempotent — re-running skips already-uploaded messages).
+
+`LLM_API_KEY` is required; set it in `server/.env`. History is in-memory only and reset with the **Clear** button or a server restart.
 
 ## Notes / warnings
 

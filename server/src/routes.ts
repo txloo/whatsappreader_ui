@@ -8,10 +8,11 @@ import { isFirebaseConfigured } from './firebase.js'
 import { listFirebaseProjects, uploadChatExport } from './firebaseSync.js'
 import { MemoryStore } from './memoryStore.js'
 import { StarredStore } from './starred.js'
-import { clearLogBuffer, getLogBuffer } from './logger.js'
-import { normalizeMessage } from './normalize.js'
+import { log, clearLogBuffer, getLogBuffer } from './logger.js'
+import { normalizeMessage, type NormalizedMessage } from './normalize.js'
 import { toNumber } from './util.js'
 import { translateMessages, loadTranslations, type TranslationMap } from './translator.js'
+import { chat as llmChat, clearHistory as llmClearHistory, readSortedFiles } from './llmChat.js'
 
 export interface RouteContext {
   store: MemoryStore
@@ -341,6 +342,183 @@ export function createRouter(ctx: RouteContext): Router {
 
   router.get('/stats', (_req, res) => {
     res.json(store.stats())
+  })
+
+  // ── LLM Chat ─────────────────────────────────────────────────────────────
+
+  const LLM_SESSION_ID = 'whatsapp-reader-main'
+
+  router.get('/llm/starred-chats', (_req, res) => {
+    const starredChats = starred.list().map((s) => ({
+      jid: s.jid,
+      name: s.name || s.jid,
+    }))
+    res.json({ chats: starredChats })
+  })
+
+  router.post('/llm/chat', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as { message?: unknown; chatJid?: unknown }
+      const message = typeof body.message === 'string' ? body.message.trim() : ''
+      const chatJid = typeof body.chatJid === 'string' ? body.chatJid : ''
+
+      if (!message) {
+        res.status(400).json({ error: 'message is required' })
+        return
+      }
+      if (!chatJid) {
+        res.status(400).json({ error: 'chatJid is required' })
+        return
+      }
+
+      const projects = await listFirebaseProjects()
+      const result = await llmChat(LLM_SESSION_ID, message, chatJid, store, projects)
+
+      res.json(result)
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      log.error('llm', `chat error: ${msg}`)
+      res.status(500).json({ error: msg })
+    }
+  })
+
+  router.delete('/llm/chat', (_req, res) => {
+    llmClearHistory(LLM_SESSION_ID)
+    res.json({ ok: true })
+  })
+
+  router.get('/llm/sorted', (_req, res) => {
+    const sorted = readSortedFiles()
+    const enriched = sorted.map((s) => {
+      const messages = s.messageIds
+        .map((id) => {
+          const raw = store.getMessage(s.chatJid, id)
+          if (!raw) return null
+          const norm = normalizeMessage(raw)
+          if (!norm) return null
+          const mediaFile = store.getMediaFile(s.chatJid, norm.id)
+          if (mediaFile) norm.mediaFile = mediaFile
+          return norm
+        })
+        .filter((m): m is NormalizedMessage => m !== null)
+      return { ...s, messages }
+    })
+    res.json({ projects: enriched })
+  })
+
+  router.post('/llm/upload', async (_req, res) => {
+    try {
+      const { readFileSync: read, readdirSync: readdir, existsSync } = await import('node:fs')
+      const { randomUUID } = await import('node:crypto')
+      const fb = (await import('./firebase.js')).getFirebase()
+
+      if (!fb) {
+        res.status(400).json({ error: 'firebase not configured' })
+        return
+      }
+
+      const sortedDir = path.resolve(process.cwd(), 'data', 'sorted')
+      if (!existsSync(sortedDir)) {
+        res.json({ results: [] })
+        return
+      }
+
+      const files = readdir(sortedDir).filter((f: string) => f.endsWith('.txt'))
+      const results: { projectId: string; uploaded: number; skipped: number }[] = []
+
+      for (const file of files) {
+        const raw = read(path.join(sortedDir, file), 'utf-8')
+        const lines = raw.split(/\r?\n/).filter(Boolean)
+        let projectId = ''
+        let chatJid = ''
+        const messageIds: string[] = []
+
+        for (const line of lines) {
+          if (line.startsWith('@project ')) projectId = line.slice(9).trim()
+          else if (line.startsWith('@chat ')) chatJid = line.slice(6).trim()
+          else if (!line.startsWith('#')) messageIds.push(line.trim())
+        }
+
+        if (!projectId || !chatJid || !messageIds.length) continue
+
+        const chatFile = path.join(exportsDir, chatJid, 'chat.json')
+        if (!existsSync(chatFile)) continue
+
+        const chatData = JSON.parse(read(chatFile, 'utf-8')) as {
+          messages: { id: string; ts: number; type: string; text: string; mediaFile?: string; mediaStatus?: string }[]
+        }
+        const msgMap = new Map(chatData.messages.map((m) => [m.id, m]))
+
+        const existing = await fb.db
+          .collection('update_info')
+          .where('chatId', '==', chatJid)
+          .select('messageId')
+          .get()
+        const seen = new Set<string>()
+        existing.forEach((doc) => {
+          const messageId = (doc.data() as { messageId?: string }).messageId
+          if (messageId) seen.add(messageId)
+        })
+
+        let uploaded = 0
+        let skipped = 0
+
+        for (const msgId of messageIds) {
+          if (seen.has(msgId)) { skipped++; continue }
+          const msg = msgMap.get(msgId)
+          if (!msg) { skipped++; continue }
+
+          const type = msg.type === 'conversation' || msg.type === 'extendedTextMessage' ? 'text'
+            : msg.type === 'imageMessage' ? 'image'
+            : msg.type === 'videoMessage' ? 'video'
+            : msg.type
+
+          const isUploadable = type === 'text' || ((type === 'image' || type === 'video') && msg.mediaStatus === 'downloaded')
+          if (!isUploadable) { skipped++; continue }
+
+          const docId = randomUUID()
+          const base = {
+            type,
+            chatId: chatJid,
+            messageId: msgId,
+            projectId,
+            text: msg.text,
+            createdAt: new Date(msg.ts * 1000),
+            senderName: null,
+          }
+
+          if (type === 'text' || !msg.mediaFile) {
+            await fb.db.collection('update_info').doc(docId).set(base)
+          } else {
+            const chatDir = path.join(exportsDir, chatJid)
+            const { readFileSync } = await import('node:fs')
+            const { join, extname, basename } = await import('node:path')
+            const data = readFileSync(join(chatDir, msg.mediaFile))
+            const storagePath = `updates/${docId}/${msgId}${extname(msg.mediaFile)}`
+            const token = randomUUID()
+            await fb.bucket.file(storagePath).save(data, {
+              metadata: { metadata: { firebaseStorageDownloadTokens: token } },
+            })
+            await fb.db.collection('update_info').doc(docId).set({
+              ...base,
+              storagePath,
+              fileName: basename(msg.mediaFile),
+              fileSize: data.length,
+              url: `https://firebasestorage.googleapis.com/v0/b/${fb.bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${token}`,
+            })
+          }
+          uploaded++
+        }
+
+        results.push({ projectId, uploaded, skipped })
+      }
+
+      res.json({ results })
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      log.error('llm', `upload error: ${msg}`)
+      res.status(500).json({ error: msg })
+    }
   })
 
   return router

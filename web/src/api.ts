@@ -7,6 +7,9 @@ import type {
   NormalizedMessage,
   StatusResponse,
   TranslationMap,
+  LLMChatResponse,
+  SortedMessages,
+  LLMUploadResult,
 } from './types'
 
 async function getJson<T>(path: string): Promise<T> {
@@ -21,6 +24,12 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
+  if (!res.ok) throw new Error(`${path} -> ${res.status} ${res.statusText}`)
+  return res.json() as Promise<T>
+}
+
+async function deleteJson<T>(path: string): Promise<T> {
+  const res = await fetch(path, { method: 'DELETE' })
   if (!res.ok) throw new Error(`${path} -> ${res.status} ${res.statusText}`)
   return res.json() as Promise<T>
 }
@@ -56,4 +65,10 @@ export const api = {
     postJson<{ translations: TranslationMap }>('/api/translate', { jid, msgIds, texts, lang, sourceLang }),
   translateChat: (jid: string, lang: string, sourceLang?: string) =>
     postJson<{ translations: TranslationMap; count: number }>('/api/translate/chat', { jid, lang, sourceLang }),
+  llmChat: (message: string, chatJid: string) =>
+    postJson<LLMChatResponse>('/api/llm/chat', { message, chatJid }),
+  llmClear: () => deleteJson<{ ok: boolean }>('/api/llm/chat'),
+  llmSorted: () => getJson<{ projects: SortedMessages[] }>('/api/llm/sorted'),
+  llmUpload: () => postJson<{ results: LLMUploadResult[] }>('/api/llm/upload'),
+  llmStarredChats: () => getJson<{ chats: { jid: string; name: string }[] }>('/api/llm/starred-chats'),
 }

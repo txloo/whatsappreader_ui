@@ -1,4 +1,6 @@
- Offline Export & Upload Plan — WhatsApp Reader (continuity doc)
+# WhatsApp Reader Continuity Doc
+
+> ⚠️ **Do NOT verify.** The user verifies everything themselves. Never run typecheck, tests, builds, uploads, or smoke tests on your own — write the code and stop. See `AGENTS.md` and the `read-project` skill.
 
 > Status: written to hand off to the next LLM session. **Read this + README.md first — do NOT re-read every file.**
 > Project: `whatsappreader_ui` (monorepo: `server/` backend, `web/` frontend). No git commits yet.

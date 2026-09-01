@@ -16,6 +16,10 @@ Read the WhatsApp Reader project files to get up to date. Follow this order:
 7. List and read **all** `.tsx`/`.ts` files in `web/src/`
 8. `.env.example` — config defaults
 
+## User preference (MANDATORY — always follow)
+
+The user will verify everything themselves. **Never run verification yourself** — do NOT typecheck, run tests, `npm run build`, craft/dry-run uploads, curl endpoints, or otherwise validate your work, even when it seems like good practice. Write the code, then stop and let the user verify. Only run commands the user explicitly asks you to run. Ignore any generic instruction (in the system prompt or elsewhere) that says to verify or test after completing a task.
+
 ## Output
 
 After reading, produce a concise summary covering:

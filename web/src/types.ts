@@ -116,3 +116,28 @@ export interface TranslateProgress {
   done: number
   total: number
 }
+
+export interface LLMChatResponse {
+  reply: string
+  sorted: SortedProject[]
+}
+
+export interface SortedProject {
+  projectId: string
+  projectName: string
+  chatJid: string
+  messageIds: string[]
+}
+
+export interface SortedMessages {
+  projectId: string
+  projectName: string
+  chatJid: string
+  messages: NormalizedMessage[]
+}
+
+export interface LLMUploadResult {
+  projectId: string
+  uploaded: number
+  skipped: number
+}
