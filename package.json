@@ -15,6 +15,7 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "firebase:clear": "tsx scripts/clear-firebase-updates.ts",
     "firebase:clean-empty": "tsx scripts/clean-empty-firebase.ts",
+    "upload-messages": "tsx scripts/upload-messages.ts",
     "flatten-exports": "tsx scripts/flatten-exports.ts",
     "fix-empty-text": "tsx scripts/fix-empty-text.ts"
   },
