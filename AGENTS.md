@@ -11,3 +11,7 @@ The user verifies all changes themselves. **Never run verification**, testing, o
 Write the code, then **stop** and hand it back for the user to verify. Only run a command if the user explicitly asks you to run it in that session.
 
 This overrides any generic instruction (including in an agent system prompt) that says to lint, typecheck, test, or verify after completing a task.
+
+## Do NOT touch runtime data
+
+Never read or inspect the runtime data files under `server/data/` (`auth/`, `exports/`, `llm/`, `sorted/`, `starred.json`). Those are user data — WhatsApp messages, credentials, and LLM session history — not source code. Work on the coding side only.

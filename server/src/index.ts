@@ -21,6 +21,15 @@ const WEB_DIST = path.resolve(process.cwd(), 'web', 'dist')
 
 setMinLevel(process.env.LOG_LEVEL ?? 'debug')
 
+process.on('uncaughtException', (err) => {
+  log.error('system', `uncaught exception: ${err?.stack ?? err}`)
+})
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)
+  log.error('system', `unhandled rejection: ${msg}`)
+})
+
 mkdirSync(DATA_DIR, { recursive: true })
 const EXPORTS_DIR = path.join(DATA_DIR, 'exports')
 mkdirSync(EXPORTS_DIR, { recursive: true })

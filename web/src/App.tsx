@@ -27,7 +27,7 @@ export function App() {
     let chats = 0
     const maybeAutoOffline = () => {
       resolved++
-      if (resolved === 2 && chats > 0 && state && state !== 'open') {
+      if (resolved === 2 && chats > 0 && state === 'close') {
         void api.setOffline(true).catch(() => {})
       }
     }

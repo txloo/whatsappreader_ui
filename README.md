@@ -86,7 +86,7 @@ The **Export** button in the chat sidebar lets you pick a few chats and export t
 - `manifest.json` — summary of counts and any media that could not be downloaded (also cumulative).
 - `media/` — downloaded images, videos, audio/voice notes, documents, and stickers, named `<timestamp>_<messageId>.<ext>`.
 
-**Incremental re-export:** re-running an export for the same chat only processes message IDs not already in the folder's `chat.json` (a folder with no `chat.json` — e.g. an interrupted earlier export — is treated as a full export). Already-exported messages are skipped, so media is **never re-downloaded/retried**.
+**Incremental re-export:** re-running an export for the same chat only processes message IDs not already in the folder's `chat.json` (a folder with no `chat.json` — e.g. an interrupted earlier export — is treated as a full export). Already-exported messages are **not** re-exported, **except** that messages marked `mediaStatus: "skipped"` (from a run with "Include media" off) get their media re-downloaded when "Include media" is ticked — previously-downloaded media is never re-downloaded, and failed (`"expired"`) media is not retried.
 
 Notes:
 

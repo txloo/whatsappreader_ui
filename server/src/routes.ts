@@ -9,10 +9,11 @@ import { listFirebaseProjects, uploadChatExport } from './firebaseSync.js'
 import { MemoryStore } from './memoryStore.js'
 import { StarredStore } from './starred.js'
 import { log, clearLogBuffer, getLogBuffer } from './logger.js'
-import { normalizeMessage, type NormalizedMessage } from './normalize.js'
+import { normalizeMessage } from './normalize.js'
 import { toNumber } from './util.js'
 import { translateMessages, loadTranslations, type TranslationMap } from './translator.js'
-import { chat as llmChat, clearHistory as llmClearHistory, readSortedFiles } from './llmChat.js'
+import { chat as llmChat, clearHistory as llmClearHistory, countMessagesInRange, readSortedFiles, readSessionHistory, deleteSortedFile, updateSortedProject } from './llmChat.js'
+import { parseSortedHeaders } from './llmTools.js'
 
 export interface RouteContext {
   store: MemoryStore
@@ -206,6 +207,9 @@ export function createRouter(ctx: RouteContext): Router {
         { jids, includeMedia, fromTs, toTs, offline },
         (p) => io.emit('export.progress', p)
       )
+      for (const result of results) {
+        if (result.ok) io.emit('media.updated', { jid: result.chatId })
+      }
       if (projectId) {
         for (const result of results) {
           if (!result.ok) continue
@@ -346,8 +350,6 @@ export function createRouter(ctx: RouteContext): Router {
 
   // ── LLM Chat ─────────────────────────────────────────────────────────────
 
-  const LLM_SESSION_ID = 'whatsapp-reader-main'
-
   router.get('/llm/starred-chats', (_req, res) => {
     const starredChats = starred.list().map((s) => ({
       jid: s.jid,
@@ -356,11 +358,33 @@ export function createRouter(ctx: RouteContext): Router {
     res.json({ chats: starredChats })
   })
 
+  router.get('/llm/count', (req, res) => {
+    const chatJid = typeof req.query.chatJid === 'string' ? req.query.chatJid : ''
+    if (!chatJid) {
+      res.status(400).json({ error: 'chatJid is required' })
+      return
+    }
+    const fromTs = req.query.fromTs !== undefined ? toNumber(req.query.fromTs) : undefined
+    let toTs = req.query.toTs !== undefined ? toNumber(req.query.toTs) : undefined
+    if (toTs === undefined) {
+      const now = new Date()
+      toTs =
+        Date.parse(
+          `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}T23:59:59.999Z`
+        ) / 1000
+    }
+    const canonical = store.canonicalJid(chatJid)
+    res.json({ chatJid: canonical, count: countMessagesInRange(store, canonical, fromTs, toTs) })
+  })
+
   router.post('/llm/chat', async (req, res) => {
     try {
-      const body = (req.body ?? {}) as { message?: unknown; chatJid?: unknown }
+      const body = (req.body ?? {}) as { message?: unknown; chatJid?: unknown; sessionId?: unknown; fromTs?: unknown; toTs?: unknown }
       const message = typeof body.message === 'string' ? body.message.trim() : ''
       const chatJid = typeof body.chatJid === 'string' ? body.chatJid : ''
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+      const fromTs = body.fromTs !== undefined ? toNumber(body.fromTs) : undefined
+      const toTs = body.toTs !== undefined ? toNumber(body.toTs) : undefined
 
       if (!message) {
         res.status(400).json({ error: 'message is required' })
@@ -370,9 +394,15 @@ export function createRouter(ctx: RouteContext): Router {
         res.status(400).json({ error: 'chatJid is required' })
         return
       }
+      if (!sessionId) {
+        res.status(400).json({ error: 'sessionId is required' })
+        return
+      }
 
       const projects = await listFirebaseProjects()
-      const result = await llmChat(LLM_SESSION_ID, message, chatJid, store, projects)
+      const result = await llmChat(sessionId, message, chatJid, store, projects, fromTs, toTs, (content) => {
+        io.emit('llm.response', { sessionId, content })
+      })
 
       res.json(result)
     } catch (error) {
@@ -382,28 +412,64 @@ export function createRouter(ctx: RouteContext): Router {
     }
   })
 
-  router.delete('/llm/chat', (_req, res) => {
-    llmClearHistory(LLM_SESSION_ID)
+  router.delete('/llm/chat', (req, res) => {
+    const sessionId = typeof (req.body ?? {}).sessionId === 'string' ? (req.body as { sessionId: string }).sessionId.trim() : ''
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId is required' })
+      return
+    }
+    llmClearHistory(sessionId)
     res.json({ ok: true })
+  })
+
+  router.get('/llm/chat/history', (req, res) => {
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : ''
+    if (!sessionId) {
+      res.status(400).json({ error: 'sessionId is required' })
+      return
+    }
+    res.json({ messages: readSessionHistory(sessionId) })
   })
 
   router.get('/llm/sorted', (_req, res) => {
     const sorted = readSortedFiles()
     const enriched = sorted.map((s) => {
-      const messages = s.messageIds
-        .map((id) => {
-          const raw = store.getMessage(s.chatJid, id)
-          if (!raw) return null
-          const norm = normalizeMessage(raw)
-          if (!norm) return null
-          const mediaFile = store.getMediaFile(s.chatJid, norm.id)
-          if (mediaFile) norm.mediaFile = mediaFile
-          return norm
-        })
-        .filter((m): m is NormalizedMessage => m !== null)
-      return { ...s, messages }
+      const resolved = s.messageIds.map((id) => {
+        const raw = store.getMessage(s.chatJid, id)
+        if (!raw) return null
+        const norm = normalizeMessage(raw)
+        if (!norm) return null
+        const mediaFile = store.getMediaFile(s.chatJid, norm.id)
+        if (mediaFile) norm.mediaFile = mediaFile
+        return norm
+      })
+      return { ...s, resolvedCount: resolved.filter((m) => m !== null).length, messages: resolved }
     })
     res.json({ projects: enriched })
+  })
+
+  router.delete('/llm/sorted', (req, res) => {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId.trim() : ''
+    const chatJid = typeof req.query.chatJid === 'string' ? req.query.chatJid.trim() : ''
+    if (!chatJid) {
+      res.status(400).json({ error: 'chatJid is required' })
+      return
+    }
+    const deleted = deleteSortedFile(projectId, chatJid)
+    res.json({ ok: true, deleted })
+  })
+
+  router.post('/llm/sorted/project', (req, res) => {
+    const body = (req.body ?? {}) as { projectId?: unknown; chatJid?: unknown; newProjectId?: unknown }
+    const projectId = typeof body.projectId === 'string' ? body.projectId.trim() : ''
+    const chatJid = typeof body.chatJid === 'string' ? body.chatJid.trim() : ''
+    const newProjectId = typeof body.newProjectId === 'string' ? body.newProjectId.trim() : ''
+    if (!chatJid) {
+      res.status(400).json({ error: 'chatJid is required' })
+      return
+    }
+    const updated = updateSortedProject(projectId, chatJid, newProjectId)
+    res.json({ ok: true, updated })
   })
 
   router.post('/llm/upload', async (_req, res) => {
@@ -428,16 +494,14 @@ export function createRouter(ctx: RouteContext): Router {
 
       for (const file of files) {
         const raw = read(path.join(sortedDir, file), 'utf-8')
-        const lines = raw.split(/\r?\n/).filter(Boolean)
-        let projectId = ''
-        let chatJid = ''
-        const messageIds: string[] = []
-
-        for (const line of lines) {
-          if (line.startsWith('@project ')) projectId = line.slice(9).trim()
-          else if (line.startsWith('@chat ')) chatJid = line.slice(6).trim()
-          else if (!line.startsWith('#')) messageIds.push(line.trim())
-        }
+        const { projectId, chatJid } = parseSortedHeaders(raw)
+        const messageIds = raw
+          .split(/\r?\n/)
+          .filter((l) => {
+            const t = l.trim()
+            return t && !t.startsWith('@') && !t.startsWith('#')
+          })
+          .map((l) => l.trim())
 
         if (!projectId || !chatJid || !messageIds.length) continue
 

@@ -47,6 +47,8 @@ export function Thread({ jid, isGroup, connected }: ThreadProps) {
   const nearBottomRef = useRef(true)
   const messagesRef = useRef<NormalizedMessage[]>([])
   messagesRef.current = messages
+  const messageCountRef = useRef(0)
+  messageCountRef.current = messages.length
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
@@ -113,6 +115,24 @@ export function Thread({ jid, isGroup, connected }: ThreadProps) {
       socket.off('translate.progress', onProgress)
     }
   }, [])
+
+  useEffect(() => {
+    if (!jid) return
+    const handler = (payload: { jid: string }) => {
+      if (payload.jid !== jid) return
+      void api
+        .messages(jid, Math.max(messageCountRef.current, 50))
+        .then((res) => {
+          setMessages([...res.messages].reverse())
+          setHasMore(res.hasMore)
+        })
+        .catch(() => {})
+    }
+    socket.on('media.updated', handler)
+    return () => {
+      socket.off('media.updated', handler)
+    }
+  }, [jid])
 
   async function loadOlder() {
     if (!jid || messages.length === 0 || loadingOlder) return

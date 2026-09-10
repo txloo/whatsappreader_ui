@@ -2,11 +2,39 @@ import { randomBytes } from 'node:crypto'
 import { log } from './logger.js'
 
 const LLM_API_URL = 'https://opencode.ai/zen/v1/chat/completions'
-const LLM_CALL_TIMEOUT_MS = 60_000
 
 export interface LLMMessage {
-  role: 'system' | 'user' | 'assistant'
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string | null
+  tool_calls?: ToolCall[]
+  tool_call_id?: string
+}
+
+export interface ToolDefinition {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: {
+      type: 'object'
+      properties: Record<string, unknown>
+      required?: string[]
+    }
+  }
+}
+
+export interface ToolCall {
+  id: string
+  type: 'function'
+  function: {
+    name: string
+    arguments: string
+  }
+}
+
+export interface LLMCallResult {
   content: string
+  toolCalls: ToolCall[]
 }
 
 function getApiKey(): string {
@@ -20,22 +48,62 @@ function makeHeaders(sessionId: string) {
   return {
     'Content-Type': 'application/json',
     'Authorization': `Bearer ${getApiKey()}`,
-    'x-opencode-client': 'whatsapp-reader',
+    'x-opencode-client': 'cli',
     'x-opencode-session': sessionId,
     'x-opencode-request': requestId,
     'x-opencode-project': 'global',
-    'User-Agent': 'whatsapp-reader/0.1.0',
+    'User-Agent': 'opencode/1.17.0',
+  }
+}
+
+function parseXmlToolCalls(content: string): ToolCall[] {
+  if (!content || !content.includes('<tool_call>')) return []
+  const calls: ToolCall[] = []
+  const callRegex = /<tool_call>\s*<function>([\s\S]*?)<\/function>\s*<parameters>([\s\S]*?)<\/parameters>\s*<\/tool_call>/g
+  let match: RegExpExecArray | null
+  while ((match = callRegex.exec(content)) !== null) {
+    const name = match[1].trim()
+    const paramXml = match[2]
+    const args: Record<string, string> = {}
+    const paramRegex = /<parameter\s+name="([^"]+)">([\s\S]*?)<\/parameter>/g
+    let pMatch: RegExpExecArray | null
+    while ((pMatch = paramRegex.exec(paramXml)) !== null) {
+      args[pMatch[1]] = pMatch[2].trim()
+    }
+    calls.push({
+      id: `xml_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    })
+  }
+  return calls
+}
+
+function extractToolCalls(message?: {
+  content?: string | null
+  tool_calls?: ToolCall[]
+}): { content: string; toolCalls: ToolCall[] } {
+  const native = message?.tool_calls && message.tool_calls.length > 0 ? message.tool_calls : []
+  const xml = message?.content ? parseXmlToolCalls(message.content) : []
+  return {
+    content: message?.content ?? '',
+    toolCalls: native.length > 0 ? native : xml,
   }
 }
 
 export async function callLLM(
   messages: LLMMessage[],
-  sessionId: string
-): Promise<string> {
+  sessionId: string,
+  options?: { tools?: ToolDefinition[] }
+): Promise<LLMCallResult> {
   const headers = makeHeaders(sessionId)
-  const body = {
+  const body: Record<string, unknown> = {
     model: 'big-pickle',
     messages,
+  }
+  if (options?.tools?.length) {
+    body.tools = options.tools
+    body.tool_choice = 'auto'
   }
 
   log.info('llm', `calling OpenCode Zen — ${messages.length} messages, session=${sessionId}`)
@@ -46,7 +114,6 @@ export async function callLLM(
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
     })
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
@@ -61,9 +128,12 @@ export async function callLLM(
   }
 
   const data = (await response.json()) as {
-    choices?: { message?: { content?: string } }[]
+    choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[]
   }
-  const content = data.choices?.[0]?.message?.content ?? ''
-  log.info('llm', `LLM response: ${content.length} chars`)
-  return content
+  const result = extractToolCalls(data.choices?.[0]?.message)
+  const preview = result.content.length > 2000
+    ? result.content.slice(0, 2000) + '\n… [truncated]'
+    : result.content
+  log.info('llm', `LLM response: ${result.content.length} chars, ${result.toolCalls.length} tool calls\n${preview}`)
+  return result
 }

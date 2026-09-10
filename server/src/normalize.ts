@@ -89,8 +89,9 @@ export function normalizeMessage(msg: WAMessage): NormalizedMessage | null {
   const key = msg.key
   if (!key?.id || !key.remoteJid) return null
   const content = unwrap(msg.message as Record<string, unknown> | null)
-  const type = content ? getContentType(content as never) ?? '' : ''
-  const text = content && type ? textOf(content, type) : ''
+  const rawType = content ? getContentType(content as never) ?? '' : ''
+  const type = typeLabel(rawType)
+  const text = content && rawType ? textOf(content, rawType) : ''
   return {
     id: key.id,
     remoteJid: key.remoteJid,

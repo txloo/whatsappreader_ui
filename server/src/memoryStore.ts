@@ -190,6 +190,10 @@ export class MemoryStore {
     return this.mediaFiles.get(msgId)
   }
 
+  setMediaFile(msgId: string, relativePath: string): void {
+    this.mediaFiles.set(msgId, relativePath)
+  }
+
   // ── Chats ────────────────────────────────────────────────────────────────
 
   upsertChat(chat: Chat): void {

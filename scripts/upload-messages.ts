@@ -44,10 +44,13 @@ function parseIdsFile(filePath: string): ParsedFile {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith('#')) continue
     if (trimmed.startsWith('@')) {
-      const [tag, ...rest] = trimmed.split(/\s+/)
-      const value = rest.join(' ').trim()
-      if (tag.toLowerCase() === '@project' && value) projectId = value
-      else if (tag.toLowerCase() === '@chat' && value) chatId = value
+      const m = trimmed.match(/^@(\w+)\s*[=\s]?\s*(.*)$/)
+      if (m) {
+        const tag = m[1].toLowerCase()
+        const value = m[2].trim()
+        if (tag === 'project' && value) projectId = value
+        else if (tag === 'chat' && value) chatId = value
+      }
       continue
     }
     messageIds.push(trimmed)

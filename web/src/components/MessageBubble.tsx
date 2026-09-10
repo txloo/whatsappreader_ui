@@ -117,6 +117,32 @@ export function MessageBubble({ msg, isGroup, jid, translatedText, onTranslate }
     )
   }
 
+  if (msg.type === 'audio' && msg.mediaFile) {
+    const isVoice = msg.text === '(voice message)'
+    return (
+      <div className={`flex ${msg.fromMe ? 'justify-end' : 'justify-start'} px-3 my-1 group`}>
+        <div
+          className={`max-w-[80%] rounded-2xl overflow-hidden shadow ${
+            msg.fromMe ? 'bg-emerald-700 rounded-br-sm' : 'bg-slate-800 rounded-bl-sm'
+          }`}
+        >
+          <div className="px-3 py-2 flex items-center gap-2">
+            <span className="text-xs opacity-60">{isVoice ? '🎤' : '🔊'}</span>
+            <audio controls src={api.mediaUrl(jid, msg.id)} className="h-8 flex-1 min-w-0" preload="metadata" />
+          </div>
+          {translatedText && (
+            <div className="px-3 pb-1.5 text-xs italic text-slate-300 whitespace-pre-wrap break-words border-t border-white/10 pt-1">
+              {translatedText}
+            </div>
+          )}
+          <div className={`px-3 pb-1.5 flex items-center justify-between text-[10px] ${msg.fromMe ? 'text-emerald-200/70' : 'text-slate-400'}`}>
+            <span>{formatTime(msg.ts)}</span>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const isText = msg.type === 'text' || msg.type === 'conversation' || msg.type === 'extendedTextMessage'
   const hasText = isText && msg.text
   const canTranslate = hasText && onTranslate
@@ -137,7 +163,14 @@ export function MessageBubble({ msg, isGroup, jid, translatedText, onTranslate }
           {isText && msg.text}
           {!isText && msg.type && (
             <>
-              <span className="opacity-80 font-medium">[{msg.type}]</span>
+              <span className="opacity-80 font-medium">
+                {msg.type === 'image' && '🖼 image'}
+                {msg.type === 'video' && '🎬 video'}
+                {msg.type === 'audio' && '🎵 audio'}
+                {msg.type === 'sticker' && '🏷 sticker'}
+                {msg.type === 'document' && '📄 document'}
+                {!['image', 'video', 'audio', 'sticker', 'document'].includes(msg.type) && `[${msg.type}]`}
+              </span>
               {msg.text ? ` ${msg.text}` : ''}
             </>
           )}

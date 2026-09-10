@@ -120,6 +120,13 @@ export interface TranslateProgress {
 export interface LLMChatResponse {
   reply: string
   sorted: SortedProject[]
+  messageCount?: number
+  range?: { from?: string; to?: string }
+}
+
+export interface LLMMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
 }
 
 export interface SortedProject {
@@ -127,13 +134,16 @@ export interface SortedProject {
   projectName: string
   chatJid: string
   messageIds: string[]
+  file: string
 }
 
 export interface SortedMessages {
   projectId: string
   projectName: string
   chatJid: string
-  messages: NormalizedMessage[]
+  resolvedCount: number
+  messages: (NormalizedMessage | null)[]
+  file: string
 }
 
 export interface LLMUploadResult {

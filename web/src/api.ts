@@ -8,6 +8,7 @@ import type {
   StatusResponse,
   TranslationMap,
   LLMChatResponse,
+  LLMMessage,
   SortedMessages,
   LLMUploadResult,
 } from './types'
@@ -28,8 +29,12 @@ async function postJson<T>(path: string, body?: unknown): Promise<T> {
   return res.json() as Promise<T>
 }
 
-async function deleteJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: 'DELETE' })
+async function deleteJson<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'DELETE',
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
   if (!res.ok) throw new Error(`${path} -> ${res.status} ${res.statusText}`)
   return res.json() as Promise<T>
 }
@@ -65,10 +70,21 @@ export const api = {
     postJson<{ translations: TranslationMap }>('/api/translate', { jid, msgIds, texts, lang, sourceLang }),
   translateChat: (jid: string, lang: string, sourceLang?: string) =>
     postJson<{ translations: TranslationMap; count: number }>('/api/translate/chat', { jid, lang, sourceLang }),
-  llmChat: (message: string, chatJid: string) =>
-    postJson<LLMChatResponse>('/api/llm/chat', { message, chatJid }),
-  llmClear: () => deleteJson<{ ok: boolean }>('/api/llm/chat'),
+  llmChat: (message: string, chatJid: string, sessionId: string, range?: ExportRange) =>
+    postJson<LLMChatResponse>('/api/llm/chat', { message, chatJid, sessionId, ...range }),
+  llmChatCount: (chatJid: string, range?: ExportRange) =>
+    getJson<{ chatJid: string; count: number }>(
+      `/api/llm/count?chatJid=${encodeURIComponent(chatJid)}${
+        range?.fromTs !== undefined ? `&fromTs=${range.fromTs}` : ''
+      }${range?.toTs !== undefined ? `&toTs=${range.toTs}` : ''}`
+    ),
+  llmClear: (sessionId: string) => deleteJson<{ ok: boolean }>('/api/llm/chat', { sessionId }),
+  llmHistory: (sessionId: string) => getJson<{ messages: LLMMessage[] }>(`/api/llm/chat/history?sessionId=${encodeURIComponent(sessionId)}`),
   llmSorted: () => getJson<{ projects: SortedMessages[] }>('/api/llm/sorted'),
+  llmDeleteSorted: (projectId: string, chatJid: string) =>
+    deleteJson<{ ok: boolean; deleted: number }>(`/api/llm/sorted?projectId=${encodeURIComponent(projectId)}&chatJid=${encodeURIComponent(chatJid)}`),
+  llmSetSortedProject: (projectId: string, chatJid: string, newProjectId: string) =>
+    postJson<{ ok: boolean; updated: number }>('/api/llm/sorted/project', { projectId, chatJid, newProjectId }),
   llmUpload: () => postJson<{ results: LLMUploadResult[] }>('/api/llm/upload'),
   llmStarredChats: () => getJson<{ chats: { jid: string; name: string }[] }>('/api/llm/starred-chats'),
 }

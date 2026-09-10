@@ -13,8 +13,8 @@ interface ChatListProps {
 
 export function ChatList({ chats, selectedId, onSelect, query, onQuery, onToggleStar }: ChatListProps) {
   return (
-    <div className="flex flex-col h-full">
-      <div className="p-2 border-b border-slate-700">
+    <div className="flex flex-col flex-1 min-h-0">
+      <div className="p-2 border-b border-slate-700 shrink-0">
         <input
           value={query}
           onChange={(e) => onQuery(e.target.value)}
@@ -22,7 +22,7 @@ export function ChatList({ chats, selectedId, onSelect, query, onQuery, onToggle
           className="w-full rounded-lg bg-slate-800 px-3 py-1.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
         />
       </div>
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto min-h-0">
         {chats.length === 0 && (
           <div className="p-6 text-center text-sm text-slate-500">
             No chats yet.

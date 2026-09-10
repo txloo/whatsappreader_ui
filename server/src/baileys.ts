@@ -67,7 +67,7 @@ export function createBaileys(
   function exportStarredChat(jid: string): void {
     const existing = pendingExports.get(jid)
     if (existing) clearTimeout(existing)
-    pendingExports.set(
+      pendingExports.set(
       jid,
       setTimeout(() => {
         pendingExports.delete(jid)
@@ -81,6 +81,7 @@ export function createBaileys(
               includeMedia: true,
               offline: false,
             })
+            io.emit('media.updated', { jid })
             log.info('auto-export', `auto-export done for ${jid}`)
           } catch (error) {
             log.warn('auto-export', `auto-export failed for ${jid}: ${error instanceof Error ? error.message : String(error)}`)

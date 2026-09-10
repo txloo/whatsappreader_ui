@@ -90,6 +90,43 @@ function mediaTypeLabel(key: MediaKey): string {
   return 'sticker'
 }
 
+async function tryDownloadMedia(
+  msg: WAMessage,
+  mediaInfo: MediaInfo,
+  mediaDir: string,
+  ts: number,
+  id: string,
+  sock: WASocket
+): Promise<{ status: 'downloaded' | 'expired'; mediaFile?: string; reason?: string }> {
+  try {
+    const ext = extensionForMediaMessage({ [mediaInfo.key]: mediaInfo.content } as never) || 'bin'
+    const relName = `${ts}_${id}.${ext}`
+    const destPath = path.join(mediaDir, relName)
+    const stream = await downloadMediaMessage(
+      msg,
+      'stream',
+      {},
+      { reuploadRequest: sock.updateMediaMessage, logger: pinoLogger }
+    )
+    if (stream && typeof (stream as NodeJS.ReadableStream).on === 'function') {
+      ;(stream as NodeJS.ReadableStream).on('error', () => {
+        /* no-op: pipeline handles the error; this listener stops an
+           unhandled 'error' event from crashing the process */
+      })
+    }
+    const ws = createWriteStream(destPath)
+    ws.on('error', () => {
+      /* pipeline handles the error; this listener stops an unhandled
+         'error' event from crashing the process */
+    })
+    await pipeline(stream, ws)
+    return { status: 'downloaded', mediaFile: `media/${relName}` }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { status: 'expired', reason }
+  }
+}
+
 function senderJidOf(msg: WAMessage): string {
   return msg.key?.participant || msg.key?.remoteJid || ''
 }
@@ -245,6 +282,49 @@ export async function exportChat(
     const contacts: Record<string, string | null> = {}
     const exported: ExportedMessage[] = [...existing]
 
+    // Retry media for previously-exported messages that were skipped (e.g. an
+    // earlier run with "Include media" off), when media is now requested. Only
+    // 'skipped' entries are retried; 'expired' failures are left alone. The
+    // From/To date range is respected and entries are updated in place.
+    if (options.includeMedia && !options.offline && sock) {
+      const rawById = new Map<string, WAMessage>()
+      for (const m of rawMessages) {
+        if (m.key?.id) rawById.set(m.key.id, m)
+      }
+      let mediaRetried = 0
+      for (let i = 0; i < exported.length; i++) {
+        const entry = exported[i]
+        if (entry.mediaStatus !== 'skipped') continue
+        if (!entry.mediaType) continue
+        if (fromTs !== undefined && entry.ts < fromTs) continue
+        if (toTs !== undefined && entry.ts > toTs) continue
+        const raw = rawById.get(entry.id)
+        if (!raw) continue
+        const mediaInfo = mediaInfoOf(raw)
+        if (!mediaInfo) continue
+        const label = mediaTypeLabel(mediaInfo.key)
+        mediaRetried++
+        progress('downloading', { current: mediaRetried, total: exported.length })
+        const dl = await tryDownloadMedia(raw, mediaInfo, mediaDir, entry.ts, entry.id, sock)
+        if (dl.status === 'downloaded') {
+          mediaDownloaded++
+          store.setMediaFile(entry.id, dl.mediaFile!)
+          exported[i] = {
+            ...entry,
+            mediaStatus: 'downloaded',
+            mediaFile: dl.mediaFile,
+            mediaMime: entry.mediaMime ?? mediaInfo.content.mimetype,
+          }
+          log.info('export', `retried ${label} ${entry.id} -> ${dl.mediaFile}`)
+        } else {
+          mediaFailed++
+          failures.push({ msgId: entry.id, type: label, reason: dl.reason ?? 'download failed' })
+          exported[i] = { ...entry, mediaStatus: 'expired' }
+          log.warn('export', `retry failed for ${label} ${entry.id}: ${dl.reason}`)
+        }
+      }
+    }
+
     for (const msg of messages) {
       const norm: NormalizedMessage | null = normalizeMessage(msg)
       if (!norm) continue
@@ -278,28 +358,19 @@ export async function exportChat(
           mediaStatus = 'expired'
           log.warn('export', `cannot download ${label} ${norm.id}: ${reason}`)
         } else {
-          try {
-            progress('downloading', { current: mediaDownloaded + mediaFailed + 1, total: messages.length })
-            const ext = extensionForMediaMessage({ [mediaInfo.key]: mediaInfo.content } as never) || 'bin'
-            const relName = `${norm.ts}_${norm.id}.${ext}`
-            const destPath = path.join(mediaDir, relName)
-            const stream = await downloadMediaMessage(
-              msg,
-              'stream',
-              {},
-              { reuploadRequest: sock.updateMediaMessage, logger: pinoLogger }
-            )
-            await pipeline(stream, createWriteStream(destPath))
+          progress('downloading', { current: mediaDownloaded + mediaFailed + 1, total: messages.length })
+          const dl = await tryDownloadMedia(msg, mediaInfo, mediaDir, norm.ts, norm.id, sock)
+          if (dl.status === 'downloaded') {
             mediaDownloaded++
             mediaStatus = 'downloaded'
-            mediaFiles.set(norm.id, `media/${relName}`)
-            log.debug('export', `downloaded ${label} ${norm.id} -> ${relName}`)
-          } catch (error) {
+            mediaFiles.set(norm.id, dl.mediaFile!)
+            store.setMediaFile(norm.id, dl.mediaFile!)
+            log.debug('export', `downloaded ${label} ${norm.id} -> ${dl.mediaFile}`)
+          } else {
             mediaFailed++
-            const reason = error instanceof Error ? error.message : String(error)
-            failures.push({ msgId: norm.id, type: label, reason })
+            failures.push({ msgId: norm.id, type: label, reason: dl.reason ?? 'download failed' })
             mediaStatus = 'expired'
-            log.warn('export', `failed to download ${label} ${norm.id}: ${reason}`)
+            log.warn('export', `failed to download ${label} ${norm.id}: ${dl.reason}`)
           }
         }
       }
