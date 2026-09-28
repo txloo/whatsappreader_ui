@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { log } from './logger.js'
 
-const LLM_API_URL = 'https://opencode.ai/zen/v1/chat/completions'
+const GO_URL = 'https://opencode.ai/zen/go/v1/chat/completions'
+const LLM_API_URL = process.env.LLM_API_URL ?? GO_URL
+const LLM_MODEL = process.env.LLM_MODEL ?? 'glm-5.3-flash'
 
 export interface LLMMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
@@ -38,8 +40,13 @@ export interface LLMCallResult {
 }
 
 function getApiKey(): string {
-  const key = process.env.LLM_API_KEY
-  if (!key) throw new Error('LLM_API_KEY not set — add it to server/.env')
+  const isGo = LLM_API_URL === GO_URL
+  const key = isGo
+    ? (process.env.LLM_API_KEY_GO ?? process.env.LLM_API_KEY)
+    : process.env.LLM_API_KEY
+  if (!key) {
+    throw new Error(isGo ? 'LLM_API_KEY_GO not set — add it to server/.env' : 'LLM_API_KEY not set — add it to server/.env')
+  }
   return key
 }
 
@@ -98,7 +105,7 @@ export async function callLLM(
 ): Promise<LLMCallResult> {
   const headers = makeHeaders(sessionId)
   const body: Record<string, unknown> = {
-    model: 'big-pickle',
+    model: LLM_MODEL,
     messages,
   }
   if (options?.tools?.length) {
@@ -106,7 +113,7 @@ export async function callLLM(
     body.tool_choice = 'auto'
   }
 
-  log.info('llm', `calling OpenCode Zen — ${messages.length} messages, session=${sessionId}`)
+  log.info('llm', `calling ${LLM_API_URL} (model ${LLM_MODEL}) — ${messages.length} messages, session=${sessionId}`)
 
   let response: Response
   try {
@@ -117,18 +124,34 @@ export async function callLLM(
     })
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
-    log.error('llm', `OpenCode Zen request failed: ${reason}`)
+    log.error('llm', `LLM request to ${LLM_API_URL} failed: ${reason}`)
+    if (err instanceof Error && err.stack) log.debug('llm', err.stack)
     throw new Error(`LLM request failed: ${reason}`)
   }
 
   if (!response.ok) {
     const errorText = await response.text().catch(() => '')
-    log.error('llm', `OpenCode Zen error ${response.status}: ${errorText}`)
-    throw new Error(`LLM returned ${response.status}`)
+    log.error('llm', `LLM API error ${response.status} ${response.statusText} from ${LLM_API_URL} (model ${LLM_MODEL}, session=${sessionId})`)
+    if (errorText) log.error('llm', `LLM API error body: ${errorText}`)
+    else log.warn('llm', 'LLM API returned no error body')
+    const requestId = response.headers.get('x-request-id')
+    if (requestId) log.error('llm', `LLM API x-request-id: ${requestId}`)
+    throw new Error(`LLM returned ${response.status}${errorText ? `: ${errorText}` : ''}`)
   }
 
-  const data = (await response.json()) as {
+  const raw = await response.text().catch(() => '')
+  let data: {
     choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[]
+  }
+  try {
+    data = JSON.parse(raw) as {
+      choices?: { message?: { content?: string; tool_calls?: ToolCall[] } }[]
+    }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    log.error('llm', `LLM API returned non-JSON response from ${LLM_API_URL}: ${reason}`)
+    log.error('llm', `LLM API response body: ${raw.slice(0, 4000)}`)
+    throw new Error(`LLM API returned non-JSON response: ${reason}`)
   }
   const result = extractToolCalls(data.choices?.[0]?.message)
   const preview = result.content.length > 2000

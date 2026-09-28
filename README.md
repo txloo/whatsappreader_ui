@@ -32,7 +32,10 @@ Copy `.env.example` to `.env` to override defaults. The server loads `.env` rela
 | `LOG_LEVEL` | `debug` | App log verbosity (`trace`/`debug`/`info`/`warn`/`error`) |
 | `BAILEYS_LOG_LEVEL` | `info` | Baileys internal log verbosity forwarded to the log panel |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | *(unset)* | Path (relative to `server/`) to a Firebase service-account JSON. When set, the Export dialog gains an **Upload to Firebase** project dropdown. Example: `../reportbuilder-180eb-6dcc514dad48.json` |
-| `LLM_API_KEY` | *(unset)* | OpenCode Zen API key used by the **LLM Chat** feature. Calls `https://opencode.ai/zen/v1/chat/completions` (model `big-pickle`). |
+| `LLM_API_URL` | `https://opencode.ai/zen/go/v1/chat/completions` | OpenAI-compatible chat-completions endpoint used by the **LLM Chat** feature (OpenCode Go) |
+| `LLM_MODEL` | `glm-5.3-flash` | Model id sent to `LLM_API_URL` |
+| `LLM_API_KEY_GO` | *(unset)* | OpenCode Go API key — required with the default `LLM_API_URL` |
+| `LLM_API_KEY` | *(unset)* | OpenCode Zen API key — fallback for the Go endpoint; required only if `LLM_API_URL` points at the Zen endpoint (`https://opencode.ai/zen/v1/chat/completions`) |
 
 ## Scripts
 
@@ -72,7 +75,7 @@ Copy `.env.example` to `.env` to override defaults. The server loads `.env` rela
 | POST | `/api/export` | Export selected chats (`{ jids: string[], includeMedia?: boolean, projectId?: string, fromTs?: number, toTs?: number }`) to `data/exports/<jid>/` as JSON + downloaded media. When `projectId` is set, uploads text/image/video messages to Firebase after the local export and returns `upload: { total, uploaded, skipped }` per chat. `fromTs`/`toTs` (unix seconds) optionally restrict export + upload to a message time window |
 | GET | `/api/exports` | List completed exports |
 | GET | `/api/firebase/projects` | Firebase `projects` collection (`{ configured: boolean, projects: [{ id, name }] }`) — drives the upload dropdown |
-| POST | `/api/llm/chat` | Send a message to the LLM chat (`{ message, chatJid }`). Loads the chat's messages + Firebase projects as context, calls the OpenCode Zen API, writes any categorizations as ids files under `data/sorted/`, returns `{ reply, sorted }` |
+| POST | `/api/llm/chat` | Send a message to the LLM chat (`{ message, chatJid }`). Loads the chat's messages + Firebase projects as context, calls the LLM API (`LLM_API_URL`, default OpenCode Go), writes any categorizations as ids files under `data/sorted/`, returns `{ reply, sorted }` |
 | DELETE | `/api/llm/chat` | Clear the in-memory LLM chat history |
 | GET | `/api/llm/starred-chats` | List starred chats for the LLM chat selector |
 | GET | `/api/llm/sorted` | Read the ids files in `data/sorted/` and resolve message IDs to full messages |
@@ -109,7 +112,7 @@ The service-account JSON is gitignored (`reportbuilder-180eb-*.json`).
 
 ## LLM Chat
 
-The **LLM Chat** tab (next to Chat, in the sidebar) lets you talk to an LLM (OpenCode Zen, model `big-pickle`) to sort a group chat's messages by project:
+The **LLM Chat** tab (next to Chat, in the sidebar) lets you talk to an LLM to sort a group chat's messages by project. It calls `LLM_API_URL` (default: OpenCode Go, model `glm-5.3-flash`; set `LLM_API_KEY_GO`):
 
 1. Pick a starred chat from the dropdown — its messages are injected as context.
 2. Chat with the LLM (e.g. *"sort the messages by project"*). Its replies are shown in chat-bubbles.
@@ -117,7 +120,7 @@ The **LLM Chat** tab (next to Chat, in the sidebar) lets you talk to an LLM (Ope
 4. The **Sorted** sub-tab shows the categorized messages in the same chat-bubble reading format, grouped per sorted file.
 5. **Upload to Firebase** reads every file in `data/sorted/`, resolves each message ID against the chat's export folder, and uploads to `update_info` (idempotent — re-running skips already-uploaded messages).
 
-`LLM_API_KEY` is required; set it in `server/.env`. History is in-memory only and reset with the **Clear** button or a server restart.
+`LLM_API_KEY_GO` is required (or `LLM_API_KEY` when pointing `LLM_API_URL` back at Zen); set it in `server/.env`. History is in-memory only and reset with the **Clear** button or a server restart.
 
 ## Notes / warnings
 

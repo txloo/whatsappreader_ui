@@ -399,7 +399,13 @@ export function createRouter(ctx: RouteContext): Router {
         return
       }
 
-      const projects = await listFirebaseProjects()
+      let projects: { id: string; name: string }[] = []
+      try {
+        projects = await listFirebaseProjects()
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        log.error('firebase', `failed to list Firebase projects — continuing without them: ${msg}`)
+      }
       const result = await llmChat(sessionId, message, chatJid, store, projects, fromTs, toTs, (content) => {
         io.emit('llm.response', { sessionId, content })
       })

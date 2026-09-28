@@ -22,3 +22,5 @@ firebase-adminsdk-*.json
 Thumbs.db
 Desktop.ini
 *.local
+
+.opencode_data/
