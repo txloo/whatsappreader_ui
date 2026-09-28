@@ -63,6 +63,17 @@ export function createBaileys(
   let historySynced = false
   const pendingExports = new Map<string, NodeJS.Timeout>()
   const EXPORT_DEBOUNCE_MS = 5_000
+  const CATCHUP_DELAY_MS = 20_000
+
+  function scheduleStarredCatchUp(): void {
+    setTimeout(() => {
+      if (!connected || !socket || stopped || offline) return
+      const starredChats = starred.list()
+      if (starredChats.length === 0) return
+      log.info('auto-export', `connection open — catch-up export for ${starredChats.length} starred chats`)
+      for (const s of starredChats) exportStarredChat(s.jid)
+    }, CATCHUP_DELAY_MS)
+  }
 
   function exportStarredChat(jid: string): void {
     const existing = pendingExports.get(jid)
@@ -76,13 +87,30 @@ export function createBaileys(
         void (async () => {
           try {
             log.info('auto-export', `exporting starred chat ${jid}`)
-            await exportChat(store, socket, exportsDir, jid, {
+            const summary = await exportChat(store, socket, exportsDir, jid, {
               jids: [jid],
               includeMedia: true,
               offline: false,
+              fromLatestExported: true,
             })
+            if (!summary.ok) {
+              log.warn('auto-export', `auto-export failed for ${jid}: ${summary.error}`)
+              return
+            }
             io.emit('media.updated', { jid })
-            log.info('auto-export', `auto-export done for ${jid}`)
+            log.info(
+              'auto-export',
+              `auto-export done for ${jid}: ${summary.messageCount} messages, media ${summary.media.downloaded}/${summary.media.total} downloaded, ${summary.media.failed} failed`
+            )
+            if (summary.failures.length > 0) {
+              log.warn('auto-export', `${summary.failures.length} media item(s) failed for ${jid} (see manifest.json)`)
+              for (const f of summary.failures.slice(0, 10)) {
+                log.warn('auto-export', `media failure in ${jid}: ${f.msgId} (${f.type}): ${f.reason}`)
+              }
+              if (summary.failures.length > 10) {
+                log.warn('auto-export', `... and ${summary.failures.length - 10} more for ${jid} (see manifest.json)`)
+              }
+            }
           } catch (error) {
             log.warn('auto-export', `auto-export failed for ${jid}: ${error instanceof Error ? error.message : String(error)}`)
           }
@@ -184,8 +212,10 @@ export function createBaileys(
         status.me = { id: me?.id ?? '', name: me?.name ?? '' }
         emitStatus()
         log.info('socket', 'initial queries running (props, blocklist, privacy)')
+        scheduleStarredCatchUp()
       }
       if (receivedPendingNotifications) {
+        historySynced = true
         log.info('socket', 'receivedPendingNotifications — fully caught up with offline messages')
       }
       if (connection === 'close') {

@@ -14,12 +14,17 @@ import { log, pinoLogger } from './logger.js'
 import { normalizeMessage, type NormalizedMessage } from './normalize.js'
 import { toNumber } from './util.js'
 
+/** Grace window subtracted from the latest exported timestamp for `fromLatestExported` anchoring. */
+const ANCHOR_GRACE_SEC = 24 * 60 * 60
+
 export interface ExportOptions {
   jids: string[]
   includeMedia: boolean
   fromTs?: number
   toTs?: number
   offline?: boolean
+  /** Anchor `fromTs` at the latest already-exported timestamp (minus a 24h grace window) when unset. */
+  fromLatestExported?: boolean
 }
 
 export interface ExportFailure {
@@ -253,6 +258,10 @@ export async function exportChat(
     const rawMessages = store.getAllMessages(jid)
     let fromTs = options.fromTs
     let toTs = options.toTs
+    if (options.fromLatestExported && fromTs === undefined && existing.length > 0) {
+      const existingMax = Math.max(...existing.map((m) => m.ts))
+      if (Number.isFinite(existingMax)) fromTs = existingMax - ANCHOR_GRACE_SEC
+    }
     if (fromTs === undefined || toTs === undefined) {
       let min = Infinity
       let max = -Infinity
@@ -285,7 +294,9 @@ export async function exportChat(
     // Retry media for previously-exported messages that were skipped (e.g. an
     // earlier run with "Include media" off), when media is now requested. Only
     // 'skipped' entries are retried; 'expired' failures are left alone. The
-    // From/To date range is respected and entries are updated in place.
+    // requested From/To date range is respected (resolved defaults are not, so
+    // fromLatestExported anchoring doesn't limit retries) and entries are
+    // updated in place.
     if (options.includeMedia && !options.offline && sock) {
       const rawById = new Map<string, WAMessage>()
       for (const m of rawMessages) {
@@ -296,8 +307,8 @@ export async function exportChat(
         const entry = exported[i]
         if (entry.mediaStatus !== 'skipped') continue
         if (!entry.mediaType) continue
-        if (fromTs !== undefined && entry.ts < fromTs) continue
-        if (toTs !== undefined && entry.ts > toTs) continue
+        if (options.fromTs !== undefined && entry.ts < options.fromTs) continue
+        if (options.toTs !== undefined && entry.ts > options.toTs) continue
         const raw = rawById.get(entry.id)
         if (!raw) continue
         const mediaInfo = mediaInfoOf(raw)
